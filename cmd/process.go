@@ -60,8 +60,7 @@ func Start(a *AppState) *cobra.Command {
 				}
 			}
 
-			// start API on normal relayer only
-			go startAPI(a)
+			// start API on normal relayer only (will be started after registeredDomains is populated)
 
 			// messageState processing queue
 			var processingQueue = make(chan *types.TxState, 10000)
@@ -121,6 +120,9 @@ func Start(a *AppState) *cobra.Command {
 
 				registeredDomains[c.Domain()] = c
 			}
+
+			// start API server now that registeredDomains is populated
+			go startAPIWithDomains(a, registeredDomains)
 
 			// spin up Processor worker pool
 			for i := 0; i < int(cfg.ProcessorWorkerCount); i++ {
@@ -335,7 +337,7 @@ func filterLowTransfers(cfg *types.Config, logger log.Logger, msg *types.Message
 	return false
 }
 
-func startAPI(a *AppState) {
+func startAPIWithDomains(a *AppState, registeredDomains map[types.Domain]types.Chain) {
 	logger := a.Logger
 	cfg := a.Config
 	gin.SetMode(gin.ReleaseMode)
@@ -347,7 +349,23 @@ func startAPI(a *AppState) {
 		os.Exit(1)
 	}
 
+	// Add config and registeredDomains to context for LI.FI API endpoints
+	router.Use(func(c *gin.Context) {
+		c.Set("config", cfg)
+		c.Set("registeredDomains", registeredDomains)
+		c.Next()
+	})
+
+	// Existing endpoint
 	router.GET("/tx/:txHash", getTxByHash)
+	
+	// LI.FI Bridge API endpoints
+	router.GET("/routes", getRoutes)
+	router.GET("/quote", getQuote)
+	router.GET("/transaction/:txHash", getTransactionStatus)
+	router.GET("/config", getConfig)
+	router.GET("/health", getHealth)
+
 	err = router.Run("localhost:8000")
 	if err != nil {
 		logger.Error("Unable to start API server: " + err.Error())
